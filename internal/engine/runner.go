@@ -1857,24 +1857,21 @@ func (r *BuildRunner) execBaseStep(ctx context.Context, step Step, workspace str
 		return WatchService(ctx, workingDirectory, resolveWatchConfig(step.Config, stepEnv, params), onOutput)
 	case "shell", "", "tail":
 		command := resolveVars(step.Command, stepEnv, params)
-		if step.Shell != "" {
-			return r.executor.RunMultiShell(ctx, step.Shell, command, workingDirectory, stepEnv, func(line string) {
-				onOutput(strings.TrimRight(line, "\r\n"))
-			})
+		emit := func(line string) { onOutput(strings.TrimRight(line, "\r\n")) }
+		if IsKiriStep(step.Config) {
+			return r.executor.RunKiri(ctx, command, workingDirectory, workspace, stepEnv, step.Shell, step.Config, emit)
 		}
-		return r.executor.RunShell(ctx, command, workingDirectory, stepEnv, func(line string) {
-			onOutput(strings.TrimRight(line, "\r\n"))
-		})
-	case "powershell", "ps1", "pwsh":
+		if step.Shell != "" {
+			return r.executor.RunMultiShell(ctx, step.Shell, command, workingDirectory, stepEnv, emit)
+		}
+		return r.executor.RunShell(ctx, command, workingDirectory, stepEnv, emit)
+	case "powershell", "ps1", "pwsh", "bash", "sh", "python", "python3", "cmd":
 		command := resolveVars(step.Command, stepEnv, params)
-		return r.executor.RunMultiShell(ctx, step.Type, command, workingDirectory, stepEnv, func(line string) {
-			onOutput(strings.TrimRight(line, "\r\n"))
-		})
-	case "bash", "sh", "python", "python3", "cmd":
-		command := resolveVars(step.Command, stepEnv, params)
-		return r.executor.RunMultiShell(ctx, step.Type, command, workingDirectory, stepEnv, func(line string) {
-			onOutput(strings.TrimRight(line, "\r\n"))
-		})
+		emit := func(line string) { onOutput(strings.TrimRight(line, "\r\n")) }
+		if IsKiriStep(step.Config) {
+			return r.executor.RunKiri(ctx, command, workingDirectory, workspace, stepEnv, step.Type, step.Config, emit)
+		}
+		return r.executor.RunMultiShell(ctx, step.Type, command, workingDirectory, stepEnv, emit)
 	case "git":
 		url := project.RepoURL
 		if c, ok := step.Config["url"]; ok && c != "" {
