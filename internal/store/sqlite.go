@@ -289,15 +289,17 @@ func (s *Store) CreateProject(name, description, repoURL, repoType, defaultBranc
 	return s.GetProject(id)
 }
 
-func (s *Store) GetProject(id int64) (*Project, error) {
+const projectSelectColumns = "id, name, description, repo_url, repo_type, default_branch, vcs_root_id, template_id, group_id, tags, config, log_format, pipeline_format, pipeline_source_mode, pipeline_scm_repo, pipeline_scm_branch, pipeline_scm_path, created_by, created_at, updated_at, favorite, quick_access, enabled, http_trigger_enabled, http_trigger_token, build_on_startup, EXISTS(SELECT 1 FROM env_vars e WHERE e.scope='project_config' AND e.project_id=projects.id AND e.name='pull_request_webhook' AND e.value='same-repository')"
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanProject(row rowScanner) (*Project, error) {
 	p := &Project{}
 	var vcsRootID, templateID, groupID sql.NullInt64
 	var tagsJSON string
-	err := s.db.QueryRow(
-		"SELECT id, name, description, repo_url, repo_type, default_branch, vcs_root_id, template_id, group_id, tags, config, log_format, pipeline_format, pipeline_source_mode, pipeline_scm_repo, pipeline_scm_branch, pipeline_scm_path, created_by, created_at, updated_at, favorite, quick_access, enabled, http_trigger_enabled, http_trigger_token, build_on_startup, EXISTS(SELECT 1 FROM env_vars e WHERE e.scope='project_config' AND e.project_id=projects.id AND e.name='pull_request_webhook' AND e.value='same-repository') FROM projects WHERE id = ?",
-		id,
-	).Scan(&p.ID, &p.Name, &p.Description, &p.RepoURL, &p.RepoType, &p.DefaultBranch, &vcsRootID, &templateID, &groupID, &tagsJSON, &p.Config, &p.LogFormat, &p.PipelineFormat, &p.PipelineSourceMode, &p.PipelineSCMRepo, &p.PipelineSCMBranch, &p.PipelineSCMPath, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.Favorite, &p.QuickAccess, &p.Enabled, &p.HTTPTriggerEnabled, &p.HTTPTriggerToken, &p.BuildOnStartup, &p.PullRequestWebhook)
-	if err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Description, &p.RepoURL, &p.RepoType, &p.DefaultBranch, &vcsRootID, &templateID, &groupID, &tagsJSON, &p.Config, &p.LogFormat, &p.PipelineFormat, &p.PipelineSourceMode, &p.PipelineSCMRepo, &p.PipelineSCMBranch, &p.PipelineSCMPath, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.Favorite, &p.QuickAccess, &p.Enabled, &p.HTTPTriggerEnabled, &p.HTTPTriggerToken, &p.BuildOnStartup, &p.PullRequestWebhook); err != nil {
 		return nil, err
 	}
 	if vcsRootID.Valid {
@@ -316,31 +318,55 @@ func (s *Store) GetProject(id int64) (*Project, error) {
 	return p, nil
 }
 
-func (s *Store) GetProjectByName(name string) (*Project, error) {
-	p := &Project{}
-	var vcsRootID, templateID, groupID sql.NullInt64
-	var tagsJSON string
-	err := s.db.QueryRow(
-		"SELECT id, name, description, repo_url, repo_type, default_branch, vcs_root_id, template_id, group_id, tags, config, log_format, pipeline_format, pipeline_source_mode, pipeline_scm_repo, pipeline_scm_branch, pipeline_scm_path, created_by, created_at, updated_at, favorite, quick_access, enabled, http_trigger_enabled, http_trigger_token, build_on_startup, EXISTS(SELECT 1 FROM env_vars e WHERE e.scope='project_config' AND e.project_id=projects.id AND e.name='pull_request_webhook' AND e.value='same-repository') FROM projects WHERE name = ?",
-		name,
-	).Scan(&p.ID, &p.Name, &p.Description, &p.RepoURL, &p.RepoType, &p.DefaultBranch, &vcsRootID, &templateID, &groupID, &tagsJSON, &p.Config, &p.LogFormat, &p.PipelineFormat, &p.PipelineSourceMode, &p.PipelineSCMRepo, &p.PipelineSCMBranch, &p.PipelineSCMPath, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.Favorite, &p.QuickAccess, &p.Enabled, &p.HTTPTriggerEnabled, &p.HTTPTriggerToken, &p.BuildOnStartup, &p.PullRequestWebhook)
+func (s *Store) GetProject(id int64) (*Project, error) {
+	return scanProject(s.db.QueryRow("SELECT "+projectSelectColumns+" FROM projects WHERE id = ?", id))
+}
+
+// GetProjectsByIDs loads several projects in one query. Build-list
+// serialization must not issue one project query per row.
+func (s *Store) GetProjectsByIDs(ids []int64) (map[int64]*Project, error) {
+	projects := make(map[int64]*Project, len(ids))
+	unique := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if _, exists := projects[id]; exists {
+			continue
+		}
+		projects[id] = nil
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return map[int64]*Project{}, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(unique)), ",")
+	args := make([]any, len(unique))
+	for index, id := range unique {
+		args[index] = id
+	}
+	rows, err := s.db.Query("SELECT "+projectSelectColumns+" FROM projects WHERE id IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, err
 	}
-	if vcsRootID.Valid {
-		v := vcsRootID.Int64
-		p.VCSRootID = &v
+	defer rows.Close()
+	for rows.Next() {
+		project, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		projects[project.ID] = project
 	}
-	if templateID.Valid {
-		v := templateID.Int64
-		p.TemplateID = &v
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	if groupID.Valid {
-		v := groupID.Int64
-		p.GroupID = &v
+	for id, project := range projects {
+		if project == nil {
+			delete(projects, id)
+		}
 	}
-	p.Tags = parseProjectTags(tagsJSON)
-	return p, nil
+	return projects, nil
+}
+
+func (s *Store) GetProjectByName(name string) (*Project, error) {
+	return scanProject(s.db.QueryRow("SELECT "+projectSelectColumns+" FROM projects WHERE name = ?", name))
 }
 
 func (s *Store) ListProjects() ([]*Project, error) {

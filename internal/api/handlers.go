@@ -972,11 +972,17 @@ func (h *handlers) publicBuilds(builds []*store.Build) []*store.Build {
 	result := make([]*store.Build, 0, len(builds))
 	secretNamesByProject := make(map[int64]map[string]struct{})
 	redactAllByProject := make(map[int64]bool)
+	projectIDs := make([]int64, 0, len(builds))
+	for _, build := range builds {
+		projectIDs = append(projectIDs, build.ProjectID)
+	}
+	// One query for every referenced project; a per-row lookup made long
+	// build lists scale with the number of distinct projects.
+	projects, _ := h.d.Store.GetProjectsByIDs(projectIDs)
 	for _, build := range builds {
 		names, cached := secretNamesByProject[build.ProjectID]
 		if !cached {
-			project, projectErr := h.d.Store.GetProject(build.ProjectID)
-			if projectErr == nil {
+			if project := projects[build.ProjectID]; project != nil {
 				config := h.loadProjectBuildConfigForPresentation(project)
 				names = secretBuildParameterNames(config)
 				redactAllByProject[build.ProjectID] = strings.EqualFold(strings.TrimSpace(project.PipelineSourceMode), "scm")

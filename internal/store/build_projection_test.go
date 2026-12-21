@@ -69,6 +69,30 @@ func TestLatestBuildStatusByProjectUsesNewestBuild(t *testing.T) {
 	}
 }
 
+func TestGetProjectsByIDsDeduplicatesAndSkipsMissing(t *testing.T) {
+	data, build := newBuildLogTestStore(t)
+	second, err := data.CreateProject("second-project", "", "", "git", "main", "{}", 0, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := data.GetProjectsByIDs([]int64{build.ProjectID, second.ID, build.ProjectID, 999999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 2 || projects[build.ProjectID] == nil || projects[second.ID] == nil {
+		t.Fatalf("projects = %#v", projects)
+	}
+	if projects[build.ProjectID].Name == "" || projects[second.ID].Name != "second-project" {
+		t.Fatalf("project names = %#v", projects)
+	}
+	if _, exists := projects[999999]; exists {
+		t.Fatal("missing project was returned")
+	}
+	if empty, err := data.GetProjectsByIDs(nil); err != nil || len(empty) != 0 {
+		t.Fatalf("empty lookup = %#v, err=%v", empty, err)
+	}
+}
+
 func BenchmarkBuildListProjection(b *testing.B) {
 	data, err := New(filepath.Join(b.TempDir(), "build-projection-benchmark.db"))
 	if err != nil {
