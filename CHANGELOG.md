@@ -6,6 +6,21 @@ All notable BuildWorld changes are recorded here. The project follows
 
 ## [Unreleased]
 
+## [1.17.15] - 2026-12-21
+
+### Changed
+
+- Keep the configured CPU parallelism budget on build child processes instead of throttling the whole server, and coalesce durable log writes per transaction.
+- Cache fingerprinted Web assets as immutable and enlarge SQLite's page cache for retained build logs.
+- Add large-dataset performance regression coverage for build lists, log tail/history, metadata reads and in-app notification counts.
+
+### Fixed
+
+- Load build lists, metrics, statistics, badges and concurrency checks without reading million-character durable log blobs.
+- Resolve every project referenced by a build list in one query instead of one query per project.
+- Bound the in-app unread count at the 99+ display threshold and back build, notification and artifact hot paths with indexes.
+- Sweep expired retained logs in bounded batches so cleanup cannot hold the single SQLite connection.
+
 ## [1.17.14] - 2026-12-11
 
 ### Added
