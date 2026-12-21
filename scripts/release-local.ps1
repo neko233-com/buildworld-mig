@@ -23,7 +23,6 @@ $releaseRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'release'))
 $output = [IO.Path]::GetFullPath((Join-Path $releaseRoot $Version))
 $stagingOutput = [IO.Path]::GetFullPath((Join-Path $releaseRoot ('.staging-' + $Version + '-' + [guid]::NewGuid().ToString('N'))))
 $webRoot = Join-Path $repoRoot 'web'
-$partSizeBytes = 900KB
 $gnuTar = Resolve-ReleaseGnuTar
 $targets = @(
     @{ Os = 'windows'; Arch = 'amd64'; Archive = 'zip' },
@@ -105,25 +104,6 @@ function New-UnixReleaseArchive([string]$Stage, [string]$Archive) {
     } finally {
         Remove-SafeFile $temporaryTar $stagingOutput 'temporary tar cleanup'
     }
-}
-
-function Split-ReleaseAsset([string]$Archive) {
-    $parts = [System.Collections.Generic.List[string]]::new()
-    $stream = [IO.File]::OpenRead($Archive)
-    try {
-        $index = 0
-        $buffer = New-Object byte[] $partSizeBytes
-        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-            $part = "$Archive.part$($index.ToString('000'))"
-            $target = [IO.File]::Open($part, [IO.FileMode]::Create, [IO.FileAccess]::Write)
-            try { $target.Write($buffer, 0, $read) } finally { $target.Dispose() }
-            $parts.Add($part)
-            $index++
-        }
-    } finally {
-        $stream.Dispose()
-    }
-    return $parts
 }
 
 [void](Assert-ChildPath $output $releaseRoot 'release output')
@@ -214,16 +194,8 @@ try {
             New-UnixReleaseArchive $stage $archive
         }
         $assets.Add($archive)
-        $parts = @(Split-ReleaseAsset $archive)
-        if ($parts.Count -eq 0) { throw "No multipart assets were created for $archive" }
-        foreach ($part in $parts) {
-            if ((Get-Item -LiteralPath $part).Length -gt $partSizeBytes) {
-                throw "Multipart asset exceeds $partSizeBytes bytes: $part"
-            }
-            $assets.Add($part)
-        }
         Remove-SafeDirectory $stage $stagingOutput 'target staging cleanup'
-        Write-Host ('{0} Bundle and {1} parts ready in {2:F1}s.' -f $targetLabel, $parts.Count, $phaseClock.Elapsed.TotalSeconds)
+        Write-Host ('{0} Bundle ready in {1:F1}s.' -f $targetLabel, $phaseClock.Elapsed.TotalSeconds)
     }
 
     Copy-Item (Join-Path $PSScriptRoot 'install.ps1') (Join-Path $stagingOutput 'install.ps1') -Force

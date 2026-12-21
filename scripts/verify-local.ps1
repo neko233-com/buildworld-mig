@@ -166,7 +166,11 @@ try {
     Invoke-Checked 'Shell installer syntax' {
         & $bashPath -n scripts/install.sh
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $bashPath -n scripts/apply-update.sh scripts/buildworld-system-supervisor.sh
+        & $bashPath -n scripts/apply-update.sh scripts/buildworld-system-supervisor.sh scripts/tests/install-bundle.test.sh
+    }
+    Invoke-Checked 'Single-asset release installer regression tests' {
+        & $bashPath scripts/tests/install-bundle.test.sh scripts/install.sh
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     Invoke-Checked 'Git whitespace validation' { git diff HEAD --check }
 } finally {

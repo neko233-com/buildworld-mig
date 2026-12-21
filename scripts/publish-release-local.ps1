@@ -162,18 +162,15 @@ if ($expected.Count -ne $payloadAssets.Count) {
     throw "checksums.txt contains $($expected.Count) entries, but $($payloadAssets.Count) payload assets exist."
 }
 
-$multipartAssets = @($payloadAssets | Where-Object {
-    $_.Name -in @('install.ps1', 'install.sh', 'release-info.json') -or $_.Name -match '\.part\d{3}$'
-})
 foreach ($archive in $requiredArchives) {
-    $partPattern = '^' + [regex]::Escape($archive) + '\.part\d{3}$'
-    if (@($multipartAssets | Where-Object { $_.Name -match $partPattern }).Count -eq 0) {
-        throw "Multipart upload assets are missing for $archive"
+    if (@($payloadAssets | Where-Object { $_.Name -eq $archive }).Count -eq 0) {
+        throw "Upload asset is missing for $archive"
     }
 }
-# Canonical archives remain local and in checksums.txt. GitHub receives only
-# <=900 KiB parts so the installer works through restrictive upload proxies.
-$uploadAssets = @($multipartAssets + (Get-Item -LiteralPath $checksumPath))
+# Each platform archive is published as one release asset alongside the
+# installers, metadata and checksums. Older releases that used .partNNN
+# assets remain installable through the installers' legacy path.
+$uploadAssets = @($payloadAssets + (Get-Item -LiteralPath $checksumPath))
 Write-Host "Local release verified: $Version, $($uploadAssets.Count) upload assets."
 
 if (-not $Publish) {

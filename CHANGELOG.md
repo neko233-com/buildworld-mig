@@ -6,6 +6,13 @@ All notable BuildWorld changes are recorded here. The project follows
 
 ## [Unreleased]
 
+## [1.17.16] - 2026-12-21
+
+### Changed
+
+- Publish each platform archive as one release asset instead of splitting every bundle into 900 KiB `.partNNN` chunks, reducing a release from 170 assets to 10.
+- Installers download the single archive directly; they still reassemble `.partNNN` assets for older releases through v1.17.15.
+
 ## [1.17.15] - 2026-12-21
 
 ### Changed

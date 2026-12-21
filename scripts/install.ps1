@@ -144,7 +144,14 @@ function Assert-Checksum([string]$Path, [hashtable]$Checksums) {
 function Get-BundleArchive([string]$Release, [string]$Asset, [string]$Archive, [hashtable]$Checksums, [string]$Temporary) {
     $pattern = '^' + [Regex]::Escape($Asset) + '\.part\d{3}$'
     $parts = @($Checksums.Keys | Where-Object { $_ -match $pattern } | Sort-Object)
-    if ($parts.Count -eq 0) { throw "No multipart release bundle published for $Asset" }
+    if ($parts.Count -eq 0) {
+        # Current releases publish each platform archive as a single asset.
+        Write-Host "Downloading $Asset ..."
+        Save-ReleaseAsset -Release $Release -Asset $Asset -Destination $Archive
+        Assert-Checksum -Path $Archive -Checksums $Checksums
+        return
+    }
+    # Older releases (through v1.17.15) published only .partNNN chunks.
     for ($index = 0; $index -lt $parts.Count; $index++) {
         $expectedName = "$Asset.part$($index.ToString('000'))"
         if ($parts[$index] -ne $expectedName) { throw "Multipart bundle is incomplete: expected $expectedName, found $($parts[$index])" }

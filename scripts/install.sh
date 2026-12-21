@@ -181,7 +181,13 @@ file_checksum() {
 
 download_bundle() {
   parts="$(tr -d '\r' < "$tmp/checksums.txt" | awk -v prefix="$asset.part" 'index($2, prefix) == 1 {print $2}' | tr -d '\r' | sort | tr -d '\r')"
-  [ -n "$parts" ] || { echo "Missing multipart release bundle for $asset" >&2; return 1; }
+  if [ -z "$parts" ]; then
+    # Current releases publish each platform archive as a single asset.
+    echo "Downloading $asset ..."
+    download_release_asset "$asset" "$tmp/$asset" || return 1
+    return 0
+  fi
+  # Older releases (through v1.17.15) published only .partNNN chunks.
   : > "$tmp/$asset"
   index=0
   for part in $parts; do
