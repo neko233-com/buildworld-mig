@@ -12,8 +12,12 @@ import (
 )
 
 const (
-	durableBuildLogBatchBytes    = 64 * 1024
-	durableBuildLogFlushInterval = 250 * time.Millisecond
+	// Every append rewrites the retained log blob, so coalescing more output
+	// per transaction directly reduces write pressure on the single SQLite
+	// connection. Live WebSocket output stays immediate; only the durable copy
+	// waits. The batch must stay below store.BuildLogAppendMaxBytes.
+	durableBuildLogBatchBytes    = 128 * 1024
+	durableBuildLogFlushInterval = 500 * time.Millisecond
 	durableBuildLogRetryMaxDelay = 5 * time.Second
 	liveBuildLogLineMaxBytes     = 128 * 1024
 )

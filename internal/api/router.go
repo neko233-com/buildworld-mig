@@ -368,6 +368,13 @@ func NewRouter(d Deps) http.Handler {
 				serveIndex(w, r)
 				return
 			}
+			// Vite fingerprints every asset under /assets/, so those files can
+			// be cached forever; everything else revalidates.
+			if strings.HasPrefix(path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			// Try exact file first.
 			if f, err := d.StaticFS.Open(strings.TrimPrefix(path, "/")); err == nil {
 				f.Close()

@@ -420,6 +420,23 @@ func TestDefaultWebNotificationChannelAndReadCursor(t *testing.T) {
 	if err != nil || feed.Unread != 0 || feed.LastReadID != event.ID {
 		t.Fatalf("read feed = %#v, err=%v", feed, err)
 	}
+
+	// The badge renders "99+" beyond a hundred entries; the feed must stop
+	// counting there instead of scanning the whole history on every poll.
+	for index := 0; index < 120; index++ {
+		extra, createErr := dataStore.CreateNotificationEvent(channels[0].ID, &build.ID, "build.completed", "{\"status\":\"success\"}")
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		delivered := time.Now()
+		if updateErr := dataStore.UpdateNotificationEventStatus(extra.ID, "delivered", nil, &delivered); updateErr != nil {
+			t.Fatal(updateErr)
+		}
+	}
+	feed, err = dataStore.GetInAppNotificationFeed(user.ID, 30)
+	if err != nil || feed.Unread != 100 || len(feed.Items) != 30 {
+		t.Fatalf("capped feed = %#v, err=%v", feed, err)
+	}
 }
 
 func TestGetDashboardStatsUsesLiveBuildsAndIgnoresStaleMaterializedRows(t *testing.T) {

@@ -128,6 +128,17 @@ verification is incomplete or failing.
 - Disk usage is informational and must not block project data. Show explicit
   loading, retryable failure, warning (75%+), and critical (90%+) states.
 
+## Intranet servers and credentials
+
+- Plaintext credentials for intranet-only hosts (`192.168.*.*`) are
+  acceptable, but only in local, Git-ignored configuration. The canonical
+  record for this checkout is `.buildworld233-intranet.local.yaml`; never
+  commit that file.
+- Known SSH endpoint: `192.168.110.42:22`, user `gamer`. The password is
+  kept in the local configuration file above, never in Git.
+- `192.168.110.42` also serves BuildWorld and Jenkins at
+  `http://192.168.110.42:8080/`.
+
 ## Browser automation
 
 - Do not use Computer Use for browser interaction in this repository.

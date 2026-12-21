@@ -56,28 +56,63 @@ func (s *Store) PurgeExpiredBuildLogs(retentionDays int, now time.Time) (int64, 
 		return 0, fmt.Errorf("build log retention must be between %d and %d days", MinBuildLogRetentionDays, MaxBuildLogRetentionDays)
 	}
 	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
 	const eligible = `status IN ('success', 'failed', 'cancelled')
 		  AND pinned = 0
 		  AND COALESCE(finished_at, started_at) IS NOT NULL
 		  AND COALESCE(finished_at, started_at) < ?
 		  AND COALESCE(log, '') <> ''
 		  AND log <> ?`
-	if _, err := tx.Exec(`DELETE FROM build_log_chunks WHERE build_id IN (SELECT id FROM builds WHERE `+eligible+`)`, cutoff, BuildLogExpiredMarker); err != nil {
-		return 0, err
+	// Rewriting a batch of multi-megabyte log blobs in one transaction would
+	// starve every request sharing the single SQLite connection for as long as
+	// the sweep runs. Keep each transaction bounded and let other work interleave.
+	const purgeBatchSize = 100
+	var total int64
+	for {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return total, err
+		}
+		rows, err := tx.Query("SELECT id FROM builds WHERE "+eligible+" LIMIT ?", cutoff, BuildLogExpiredMarker, purgeBatchSize)
+		if err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				tx.Rollback()
+				return total, err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			tx.Rollback()
+			return total, err
+		}
+		rows.Close()
+		if len(ids) == 0 {
+			tx.Rollback()
+			return total, nil
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		args := make([]any, len(ids))
+		for index, id := range ids {
+			args[index] = id
+		}
+		if _, err := tx.Exec("DELETE FROM build_log_chunks WHERE build_id IN ("+placeholders+")", args...); err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		if _, err := tx.Exec("UPDATE builds SET log = ? WHERE id IN ("+placeholders+")", append([]any{BuildLogExpiredMarker}, args...)...); err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		if err := tx.Commit(); err != nil {
+			return total, err
+		}
+		total += int64(len(ids))
 	}
-	result, err := tx.Exec(`UPDATE builds SET log = ? WHERE `+eligible, BuildLogExpiredMarker, cutoff, BuildLogExpiredMarker)
-	if err != nil {
-		return 0, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return count, tx.Commit()
 }

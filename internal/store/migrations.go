@@ -354,6 +354,67 @@ var schemaMigrations = []schemaMigration{
 	{version: 19, name: "worker-runtime-and-operations", up: addWorkerControl},
 	{version: 20, name: "project-log-format", up: addProjectLogFormat},
 	{version: 21, name: "build-log-archive", up: addBuildLogArchive},
+	{version: 22, name: "query-hot-path-indexes", up: addQueryHotPathIndexes},
+}
+
+// addQueryHotPathIndexes backs the read patterns used by build pages,
+// in-app notifications and artifact listings. Each target is checked first so
+// the migration also applies to historical fixtures that predate a table.
+func addQueryHotPathIndexes(tx *sql.Tx) error {
+	indexes := []struct {
+		table     string
+		columns   []string
+		statement string
+	}{
+		{"artifacts", []string{"build_id"}, "CREATE INDEX IF NOT EXISTS idx_artifacts_build ON artifacts(build_id)"},
+		{"notification_events", []string{"channel_id", "status", "id"}, "CREATE INDEX IF NOT EXISTS idx_notification_events_channel_status ON notification_events(channel_id, status, id DESC)"},
+		{"builds", []string{"status", "id"}, "CREATE INDEX IF NOT EXISTS idx_builds_status_id ON builds(status, id DESC)"},
+	}
+	for _, index := range indexes {
+		exists, err := sqliteTableExists(tx, index.table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		ready := true
+		for _, column := range index.columns {
+			columnExists, columnErr := sqliteColumnExists(tx, index.table, column)
+			if columnErr != nil {
+				return columnErr
+			}
+			if !columnExists {
+				ready = false
+				break
+			}
+		}
+		if !ready {
+			continue
+		}
+		if _, err := tx.Exec(index.statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sqliteTableExists(queryer sqliteQueryer, table string) (bool, error) {
+	if !isSQLiteIdentifier(table) {
+		return false, fmt.Errorf("invalid SQLite identifier %q", table)
+	}
+	rows, err := queryer.Query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	count := 0
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return false, err
+		}
+	}
+	return count > 0, rows.Err()
 }
 
 func addProjectLogFormat(tx *sql.Tx) error {

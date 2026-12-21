@@ -67,6 +67,14 @@ func New(dbPath string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("configure database journal: %w", err)
 	}
+	// Retained build logs are large blobs; the 2 MiB default page cache is
+	// smaller than a single log and forces repeated overflow-page reads. 64 MiB
+	// keeps several hot build rows resident without approaching the process
+	// memory budget.
+	if _, err := db.Exec("PRAGMA cache_size=-65536"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("configure database cache: %w", err)
+	}
 	// The database contains password hashes, repository credentials, API tokens,
 	// notification secrets, and secret environment variables. Keep an existing
 	// or newly created database private even when the process umask is permissive.
@@ -905,21 +913,43 @@ func (s *Store) GetBuildByNumber(projectID int64, number int) (*Build, error) {
 }
 
 func (s *Store) ListBuilds(limit int) ([]*Build, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	rows, err := s.db.Query(
-		"SELECT id, project_id, number, status, trigger, branch, commit_sha, parameters, wait_dependency_on, retried_from, pinned, log, started_at, finished_at, duration_ms, approval_required, approved_by, approved_at, timeout_sec, test_result_id FROM builds ORDER BY id DESC LIMIT ?", limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanBuilds(rows)
+	return s.listBuilds("log", "ORDER BY id DESC LIMIT ?", buildListLimit(limit))
+}
+
+// ListBuildsWithoutLog serves metrics, statistics and queue decisions that
+// never inspect durable output.
+func (s *Store) ListBuildsWithoutLog(limit int) ([]*Build, error) {
+	return s.listBuilds("NULL", "ORDER BY id DESC LIMIT ?", buildListLimit(limit))
 }
 
 func (s *Store) ListBuildsByProject(projectID int64) ([]*Build, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, number, status, trigger, branch, commit_sha, parameters, wait_dependency_on, retried_from, pinned, log, started_at, finished_at, duration_ms, approval_required, approved_by, approved_at, timeout_sec, test_result_id FROM builds WHERE project_id = ? ORDER BY number DESC", projectID)
+	return s.listBuilds("log", "WHERE project_id = ? ORDER BY number DESC", projectID)
+}
+
+// ListBuildsByProjectWithoutLog keeps concurrency and badge checks from
+// materializing a project's complete log history.
+func (s *Store) ListBuildsByProjectWithoutLog(projectID int64) ([]*Build, error) {
+	return s.listBuilds("NULL", "WHERE project_id = ? ORDER BY number DESC", projectID)
+}
+
+// GetLatestBuildStatusByProject answers badge and dashboard checks with one
+// indexed row instead of materializing a project's complete build history.
+func (s *Store) GetLatestBuildStatusByProject(projectID int64) (string, error) {
+	var status string
+	err := s.db.QueryRow("SELECT status FROM builds WHERE project_id = ? ORDER BY number DESC LIMIT 1", projectID).Scan(&status)
+	return status, err
+}
+
+func buildListLimit(limit int) int {
+	if limit <= 0 || limit > 500 {
+		return 100
+	}
+	return limit
+}
+
+func (s *Store) listBuilds(logColumn, clause string, args ...any) ([]*Build, error) {
+	columns := "id, project_id, number, status, trigger, branch, commit_sha, parameters, wait_dependency_on, retried_from, pinned, " + logColumn + ", started_at, finished_at, duration_ms, approval_required, approved_by, approved_at, timeout_sec, test_result_id"
+	rows, err := s.db.Query("SELECT "+columns+" FROM builds "+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2348,15 +2378,17 @@ func (s *Store) GetInAppNotificationFeed(userID int64, limit int) (*InAppNotific
 		return nil, err
 	}
 
+	// Resolve the Web channel through an IN subquery instead of a JOIN so the
+	// (channel_id, status, id) index can serve both the page and the count.
+	webChannels := "SELECT id FROM notification_channels WHERE type = 'web'"
 	rows, err := s.db.Query(
-		`SELECT ne.id, ne.channel_id, ne.build_id, ne.event_type, ne.payload, ne.status,
-		        ne.error_message, ne.delivered_at, ne.created_at
-		   FROM notification_events ne
-		   JOIN notification_channels nc ON nc.id = ne.channel_id
-		  WHERE nc.type = ? AND ne.status = 'delivered'
-		  ORDER BY ne.id DESC
+		`SELECT id, channel_id, build_id, event_type, payload, status,
+		        error_message, delivered_at, created_at
+		   FROM notification_events
+		  WHERE channel_id IN (`+webChannels+`) AND status = 'delivered'
+		  ORDER BY id DESC
 		  LIMIT ?`,
-		string(NotificationChannelWeb), limit,
+		limit,
 	)
 	if err != nil {
 		return nil, err
@@ -2367,13 +2399,18 @@ func (s *Store) GetInAppNotificationFeed(userID int64, limit int) (*InAppNotific
 		return nil, err
 	}
 
+	// The Web UI renders "99+" above a hundred unread items, so stop counting
+	// there: an exact total would scan the complete notification history on
+	// every poll while the single SQLite connection is shared with build pages.
+	const unreadDisplayLimit = 100
 	unread := 0
 	if err := s.db.QueryRow(
-		`SELECT COUNT(*)
-		   FROM notification_events ne
-		   JOIN notification_channels nc ON nc.id = ne.channel_id
-		  WHERE nc.type = ? AND ne.status = 'delivered' AND ne.id > ?`,
-		string(NotificationChannelWeb), lastReadID,
+		`SELECT COUNT(*) FROM (
+		    SELECT 1
+		      FROM notification_events
+		     WHERE channel_id IN (`+webChannels+`) AND status = 'delivered' AND id > ?
+		     LIMIT ?)`,
+		lastReadID, unreadDisplayLimit,
 	).Scan(&unread); err != nil {
 		return nil, err
 	}

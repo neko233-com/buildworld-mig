@@ -192,11 +192,10 @@ func TestResourceSettingsDefaultsAndHotReloadWithoutRestart(t *testing.T) {
 	if policy.CPUPercent != 10 || policy.BackgroundMode || policy.MaxConcurrentBuilds != 1 || policy.MaxConcurrentLocalBuilds != 1 {
 		t.Fatalf("hot-reloaded policy = %#v", policy)
 	}
-	expectedProcs := runtime.NumCPU() / 10
-	if expectedProcs < 1 {
-		expectedProcs = 1
-	}
-	if runtime.GOMAXPROCS(0) != expectedProcs {
-		t.Fatalf("GOMAXPROCS = %d, want %d", runtime.GOMAXPROCS(0), expectedProcs)
+	// The CPU budget applies to build child processes, never to the API
+	// server itself: throttling the whole process made every request slow
+	// exactly while builds were running.
+	if runtime.GOMAXPROCS(0) != originalProcs {
+		t.Fatalf("GOMAXPROCS = %d, want unchanged %d", runtime.GOMAXPROCS(0), originalProcs)
 	}
 }

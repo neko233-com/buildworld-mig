@@ -72,7 +72,7 @@ func (ss *StatisticsService) GetDashboardStats() (map[string]interface{}, error)
 		return nil, err
 	}
 	projects, _ := ss.store.ListProjects()
-	builds, _ := ss.store.ListBuilds(1000)
+	builds, _ := ss.store.ListBuildsWithoutLog(1000)
 
 	var running, success, failed int
 	var durationTotal int64

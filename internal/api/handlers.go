@@ -996,7 +996,13 @@ func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
 			limit = v
 		}
 	}
-	builds, err := h.d.Store.ListBuilds(limit)
+	var builds []*store.Build
+	var err error
+	if strings.EqualFold(r.URL.Query().Get("include_log"), "false") {
+		builds, err = h.d.Store.ListBuildsWithoutLog(limit)
+	} else {
+		builds, err = h.d.Store.ListBuilds(limit)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1079,7 +1085,12 @@ func (h *handlers) listProjectBuilds(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	builds, err := h.d.Store.ListBuildsByProject(id)
+	var builds []*store.Build
+	if strings.EqualFold(r.URL.Query().Get("include_log"), "false") {
+		builds, err = h.d.Store.ListBuildsByProjectWithoutLog(id)
+	} else {
+		builds, err = h.d.Store.ListBuildsByProject(id)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -3125,13 +3136,12 @@ func (h *handlers) buildBadge(w http.ResponseWriter, r *http.Request) {
 		w.Write(engine.GenerateBadge("unknown", "build"))
 		return
 	}
-	builds, err := h.d.Store.ListBuildsByProject(p.ID)
-	if err != nil || len(builds) == 0 {
+	status, err := h.d.Store.GetLatestBuildStatusByProject(p.ID)
+	if err != nil || status == "" {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Write(engine.GenerateBadge("pending", p.Name))
 		return
 	}
-	status := builds[0].Status
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Write(engine.GenerateBadge(status, p.Name))
@@ -3640,7 +3650,7 @@ func (h *handlers) updateGlobalSettings(w http.ResponseWriter, r *http.Request) 
 func (h *handlers) serverMetrics(w http.ResponseWriter, r *http.Request) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	builds, _ := h.d.Store.ListBuilds(500)
+	builds, _ := h.d.Store.ListBuildsWithoutLog(500)
 	projects, _ := h.d.Store.ListProjects()
 	workers, _ := h.d.Store.ListWorkers()
 

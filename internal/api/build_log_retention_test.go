@@ -85,6 +85,18 @@ func TestBuildLogResponseSupportsNewestTailWindow(t *testing.T) {
 	if metadataResponse.Code != http.StatusOK || strings.Contains(metadataResponse.Body.String(), "oldest") {
 		t.Fatalf("metadata response still contains the durable log: %d %s", metadataResponse.Code, metadataResponse.Body.String())
 	}
+
+	listResponse := httptest.NewRecorder()
+	handler.listBuilds(listResponse, httptest.NewRequest(http.MethodGet, "/api/builds?include_log=false", nil))
+	if listResponse.Code != http.StatusOK || strings.Contains(listResponse.Body.String(), "oldest") {
+		t.Fatalf("build list still contains durable logs: %d %s", listResponse.Code, listResponse.Body.String())
+	}
+
+	projectResponse := httptest.NewRecorder()
+	handler.listProjectBuilds(projectResponse, buildLogRequest(build.ID, "/builds?include_log=false"))
+	if projectResponse.Code != http.StatusOK || strings.Contains(projectResponse.Body.String(), "oldest") {
+		t.Fatalf("project build list still contains durable logs: %d %s", projectResponse.Code, projectResponse.Body.String())
+	}
 }
 
 func buildLogRequest(buildID int64, suffix string) *http.Request {

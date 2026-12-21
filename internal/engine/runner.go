@@ -148,7 +148,10 @@ func (r *BuildRunner) ConfigureExecutionPolicy(policy ExecutionPolicy) error {
 	if err := applyProcessBackgroundMode(policy.BackgroundMode); err != nil {
 		return fmt.Errorf("apply background process priority: %w", err)
 	}
-	runtime.GOMAXPROCS(cpuThreadBudget(policy.CPUPercent))
+	// cpu_limit_percent budgets build child processes through
+	// executionResourceEnvironment. Applying it to this process as well would
+	// throttle API, SQLite and log handling to a couple of Go threads while
+	// builds are running, which is exactly when the Web UI must stay responsive.
 	r.policyMu.Lock()
 	r.executionPolicy = policy
 	r.policyMu.Unlock()
@@ -1196,7 +1199,7 @@ func (r *BuildRunner) cleanupCompleted(projectID int64, retain int) {
 }
 
 func (r *BuildRunner) deferForProjectConcurrency(buildID, projectID int64, abortPrevious bool) bool {
-	builds, err := r.store.ListBuildsByProject(projectID)
+	builds, err := r.store.ListBuildsByProjectWithoutLog(projectID)
 	if err != nil {
 		return false
 	}
